@@ -151,7 +151,7 @@ The recovery network switches itself off as soon as the home Wi-Fi is back and n
 4. **Clean now** starts a cleaning cycle; **Litter added** records the date and asks the MCU to level the litter. Both ask for confirmation and are refused when a cat is detected inside, a fault is active or the child lock is on.
 5. The *Litter box* section of the settings changes three values kept by the MCU: automatic cleaning, the delay before cleaning (0–60 min) and automatic deodorising after cleaning. Only changed values are sent, and the page checks that the MCU reports them back.
 
-Tapping a cat opens its **visits day by day**, covering up to 60 days from the visits kept (local history holds the last 256 visits of all cats). The **weight trend** chart plots each cat's daily average weight over 30 or 90 days, with a table view for the exact values.
+Tapping a cat opens its **visits day by day**, covering up to 60 days from the visits kept (the offline charts use the latest 256 visits across all cats). The **weight trend** chart plots each cat's daily average weight over 30 or 90 days, with a table view for the exact values.
 
 ### Cat recognition
 
@@ -167,7 +167,13 @@ The Tuya protocol exposes **no scale reading**: the MCU only sends the cat's wei
 
 ### Long-term history (optional server)
 
-The ESP keeps the last 256 visits in non-volatile local memory, including across restarts. With the [history server](server/README.md) running somewhere at home (Docker), enable it from the gear → *History server* (address and API key): the ESP posts its state to `/api/ingest` in contiguous windows of at most 64 visits a few seconds after every change and every 15 minutes, in a background task so a slow or missing server never delays the MCU; failures are retried after 30 s, doubling up to 5 minutes, and nothing is lost while the server is down, as long as fewer than 256 visits happen meanwhile. Changing the server address requires entering the key again, so nobody on the network can redirect the key to another server. The home page then shows a **History** card, fetched through the ESP with the API key (`GET /api/history` on the ESP relays the server, so browsers never have to reach the server themselves; after a failure the page waits 90 s before asking again, since every request briefly holds up the ESP) (3 months, 1 year, all: visits per week or month for each cat, bag changes, monthly table with average weights) and the cat pop-up covers 60 days. The server may be switched off at any time (e.g. on a PC): the History card then shows the visits still in the ESP's memory, and when the server answers it shows the server's data merged with what has not been sent yet. **Data upload** (button in the History card) shows local storage usage (up to 256 visits), lists sent and unsent visits, pending deletions, last and next attempt, and has **Send now**; unsent visits are also marked in the visit list. Without a server the History card works from memory only.
+The ESP keeps the latest **256 editable visits** in NVS and up to **99,968 older visits** in a read-only local archive. Open **Local archive** under recent visits to browse 50 entries at a time. The archive uses the 1,408 KiB data partition labelled `spiffs` as raw flash, without changing either OTA slot. Do not mount or format this partition as a filesystem. An unexpected layout or unrecognised data disables the archive. Existing NVS records stay in place and move into the archive as new visits arrive.
+
+The archive rotates 352 sectors of 284 visits each. A change to cat names starts a fresh sector so old names remain readable. Actual retention varies with these changes and sector rotation. After an outage, current visits upload first, then the archive backlog. Archived cats whose names no longer match current settings are uploaded as unknown. Changing server address queues the retained archive again. The local charts and visit editor use the recent window.
+
+The ESP queues up to 32 bag changes across outages. A false-to-true report on DP127 is treated as a bag change. This physical button mapping still needs verification on the unit. Startup values and repeated reports do not count. A change before time synchronisation uses the time when the clock becomes available.
+
+With the [history server](server/README.md) running somewhere at home (Docker), enable it from the gear → *History server* (address and API key): the ESP posts its state to `/api/ingest` in contiguous windows of at most 64 visits a few seconds after every change and every 15 minutes, in a background task so a slow or missing server never delays the MCU; failures are retried after 30 s, doubling up to 5 minutes, and the ESP retries retained visits when the server returns. Changing the server address requires entering the key again, so nobody on the network can redirect the key to another server. The home page then shows a **History** card, fetched through the ESP with the API key (`GET /api/history` on the ESP relays the server, so browsers never have to reach the server themselves; after a failure the page waits 90 s before asking again, since every request briefly holds up the ESP) (3 months, 1 year, all: visits per week or month for each cat, bag changes, monthly table with average weights) and the cat pop-up covers 60 days. The server may be switched off at any time (e.g. on a PC): the History card then shows the visits still in the ESP's memory, and when the server answers it shows the server's data merged with what has not been sent yet. **Data upload** (button in the History card) shows recent storage usage (up to 256 visits) and pending archive uploads, lists sent and unsent visits, pending deletions, last and next attempt, and has **Send now**; unsent visits are also marked in the visit list. Without a server the History card works from memory only.
 
 ## Datapoints
 
@@ -189,7 +195,7 @@ Verified on this unit: the UART handshake, and the *types* of the datapoints bel
 | 118 | VALUE | cleaning interval, min | **write** 0–120 (`/dev` only) |
 | 123 / 124 | VALUE | bin-full calibration / cleanings | shown raw |
 | 126 | never reported | level litter (button) | **write** `true` |
-| 127 | BOOL | bag replaced (button) | **write** `true` |
+| 127 | BOOL | bag replaced (button, unverified) | **write** `true`, watch rising edge |
 | 129 | BOOL | deodorise after cleaning | **write** on/off |
 | others | various | not assumed | read-only |
 
@@ -258,6 +264,7 @@ All `POST` requests need the `X-Tonepie-Token` header with the token returned by
 | `GET /api/history?days=n` | history from the server, relayed by the ESP |
 | `POST /api/sync/now` | upload now, skipping the back-off; returns the first `request_id`; later batches continue until the backlog is empty |
 | `POST /api/visit` | reassign or delete a visit (`id`, `cat` or `delete`) |
+| `GET /api/archive?offset=0` | up to 50 older visits, newest first |
 | `POST /api/bin/reset`, `POST /api/litter` | record a bag change / litter top-up |
 | `POST /api/arm` | enable sends for 10 minutes (`enabled=1/0`) |
 | `POST /api/query` | ask the MCU for all datapoints |

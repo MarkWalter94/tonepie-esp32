@@ -83,6 +83,17 @@ int main() {
     assert(stored.v[1].cat == CAT_UNKNOWN && !(stored.v[1].flags & (VISIT_MANUAL | VISIT_SYNCED)));
   }
 
+  {
+    assert(!bagPressed(false,false,true) && !bagPressed(true,true,true));
+    assert(!bagPressed(true,true,false) && bagPressed(true,false,true));
+    BagQueue q{};
+    for (unsigned i=1;i<=33;i++) q.push(i);
+    q.push(33);
+    assert(q.count==32 && !q.acknowledge(1));
+    for (unsigned i=2;i<=33;i++) assert(q.acknowledge(i));
+    assert(!q.count && !q.acknowledge(33));
+  }
+
   // Sanitize rejects garbage
   Settings bad; memset(&bad, 0xff, sizeof(bad)); sanitize(bad); assert(bad.catCount == 0 && bad.binLimitVisits == 30);
   Settings old = twoCats(); old.version = 1; old.reserved = 50; old.binLimitVisits = 2000; // 1.x: 2000 g at 50 g/visit

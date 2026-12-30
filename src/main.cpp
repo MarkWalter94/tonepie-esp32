@@ -12,6 +12,8 @@
 #include "config.h"
 #include "tuya_protocol.h"
 #include "litter_logic.h"
+#include "visit_archive.h"
+#include <esp_partition.h>
 #include "web_ui.h"
 #include "web_home.h"
 #include "icons.h"
@@ -45,6 +47,17 @@ Preferences prefs;
 Litter::Settings cats;
 Litter::History history;
 bool historyStored=true;
+struct Flash {
+  const esp_partition_t* part;
+  bool read(size_t pos,void* data,size_t n){return esp_partition_read(part,pos,data,n)==ESP_OK;}
+  bool write(size_t pos,const void* data,size_t n){return esp_partition_write(part,pos,data,n)==ESP_OK;}
+  bool erase(size_t pos){return esp_partition_erase_range(part,pos,Archive::SECTOR)==ESP_OK;}
+};
+Archive::Store<Flash> archive;
+Litter::BagQueue bags{};
+uint32_t bagSent=0, archiveCursor=0, archiveSent=0;
+uint32_t archivePending(){return archive.end()-archiveCursor;}
+constexpr uint32_t BAG_WAIT_CLOCK=0x42414731;
 Litter::Tracker tracker;
 Litter::WeightLog weights,weightScratch;
 struct Bin { uint32_t reserved=0,since=0,visits=0; } bin; // layout kept for the data saved by 1.x
@@ -123,8 +136,28 @@ void saveHistory() {
 void saveVisits() { saveHistory();prefs.putBytes("bin",&bin,sizeof(bin));syncDirty=true; }
 // Only the upload bookkeeping changed: nothing new to send.
 void saveVisitFlags() { saveHistory(); }
+void recordBag(uint32_t when,bool clockRecovered=false){
+  if(when && bin.since && when>=bin.since && when-bin.since<120)return;
+  bin.since=when;bin.reserved=when?0:BAG_WAIT_CLOCK;
+  if(!clockRecovered)bin.visits=0;
+  if(when){
+    bags.push(when);
+    prefs.putBytes("bags",&bags,sizeof(bags));
+  }
+  prefs.putBytes("bin",&bin,sizeof(bin));syncDirty=true;
+  logLine("Cambio sacchetto registrato");
+}
 void loadStore() {
   prefs.begin("litter",false);
+  if(prefs.getBytesLength("bags")==sizeof(bags))prefs.getBytes("bags",&bags,sizeof(bags));
+  if(bags.count>32)bags.count=0;
+  auto part=esp_partition_find_first(ESP_PARTITION_TYPE_DATA,ESP_PARTITION_SUBTYPE_DATA_SPIFFS,"spiffs");
+  if(!part || part->encrypted || part->size!=Archive::SECTOR*Archive::PAGES || !archive.begin({part}))
+    logLine("Archivio flash non disponibile: partizione assente o gia in uso");
+  if(archive.ready){
+    archiveCursor=prefs.getUInt("arcCursor",0);
+    if(archiveCursor>archive.end() || archivePending()>archive.count)archiveCursor=archive.end()-archive.count;
+  }else archiveCursor=archive.end();
   Litter::defaults(cats);memset(&history,0,sizeof(history));
   if(prefs.getBytesLength("cats")==sizeof(cats))prefs.getBytes("cats",&cats,sizeof(cats));
   size_t historyBytes=prefs.getBytesLength("visits");
@@ -160,6 +193,15 @@ const char* wifiPasswordForAp() { return Config::WIFI_PASSWORD; }
 uint16_t recordVisit(uint16_t weightG,uint16_t durationS,bool counted) {
   Litter::Visit v{};v.epoch=epochNow();v.weightG=weightG;v.durationS=durationS;
   v.cat=Litter::matchCat(cats,weightG);if(counted)v.flags|=Litter::VISIT_COUNTED;
+  if(history.count==Litter::MAX_VISITS && archive.ready){
+    const auto& oldest=history.v[0];
+    bool caughtUp=!archivePending();
+    if(!archive.append(oldest,cats))logLine("Errore di scrittura archivio visite");
+    else if((caughtUp && (oldest.flags&Litter::VISIT_SYNCED)) || archivePending()>archive.count){
+      archiveCursor=caughtUp?archive.end():archive.end()-archive.count;
+      prefs.putUInt("arcCursor",archiveCursor);
+    }
+  }
   uint16_t id=Litter::add(history,v).id;bin.visits++;learnWeight(v.cat,weightG,v.epoch);
   logLine("Visita registrata: "+String(weightG)+" g, "+String(durationS)+" s, "+(v.cat<0?String("gatto non riconosciuto"):String(cats.cats[v.cat].name)));
   return id;
@@ -280,6 +322,10 @@ void reportDps(const uint8_t* p,size_t n) {
     uint8_t id=p[pos],type=p[pos+1];size_t len=(size_t(p[pos+2])<<8)|p[pos+3];
     Datapoint* d=findDp(id);
     if(!d)for(auto& candidate:dps)if(!candidate.used){d=&candidate;break;}
+    // A boot snapshot is not a button press. Ignore echoes of a web reset.
+    if(d && id==127 && type==1 && online() &&
+       Litter::bagPressed(d->used && d->type==1,d->data[0],p[pos+4]==1))
+      recordBag(epochNow());
     if(d){d->used=true;d->id=id;d->type=type;d->len=len;d->seen=millis();memcpy(d->data,p+pos+4,min(len,sizeof(d->data)));
       if(pending.active && pending.id==id && pending.type==type && number(*d)==pending.value){
         pending.active=false;commandIt="DP "+String(id)+" riportato con valore richiesto; azione fisica non verificata";commandEn="DP "+String(id)+" reported with the requested value; physical action not verified";logLine(commandIt);
@@ -398,13 +444,29 @@ String snapshotJson(Litter::SyncWindow window){
   doc["device"]=deviceId;doc["firmware"]=Config::FIRMWARE_VERSION;doc["now"]=epochNow();
   JsonArray c=doc.createNestedArray("cats");
   for(int i=0;i<cats.catCount;i++){auto j=c.createNestedObject();j["index"]=i;j["name"]=cats.cats[i].name;j["color"]=cats.cats[i].color;j["weightG"]=cats.cats[i].weightG;}
-  JsonObject b=doc.createNestedObject("bin");b["since"]=bin.since;b["visits"]=bin.visits;b["limit"]=cats.binLimitVisits;
+  JsonObject b=doc.createNestedObject("bin");b["since"]=bagSent?bagSent:bin.since;b["visits"]=bin.visits;b["limit"]=cats.binLimitVisits;
   doc["litterAt"]=litterAt;
   JsonArray v=doc.createNestedArray("visits");
+  archiveSent=0;
+  // Drain older offline visits after current data. Never mix non-contiguous
+  // windows: the server infers deletions from gaps inside a window.
+  if(!window.count && archivePending()){
+    uint32_t n=min(archivePending(),uint32_t(Litter::SYNC_VISITS));
+    for(uint32_t i=0;i<n;i++){
+      Archive::Row x;char name[24];
+      if(!archive.get(archivePending()-1-i,x,name))return String();
+      int cat=-1;
+      for(int k=0;k<cats.catCount;k++)if(*name && !strcmp(name,cats.cats[k].name))cat=k;
+      auto j=v.createNestedObject();j["id"]=x.id;j["t"]=x.epoch;j["g"]=x.grams;
+      j["s"]=x.seconds;j["cat"]=cat;j["manual"]=(x.flags&Litter::VISIT_MANUAL)!=0;
+    }
+    archiveSent=archiveCursor+n;
+  }
   for(int i=window.first;i<window.first+window.count;i++){const auto& x=history.v[i];auto j=v.createNestedObject();
     j["id"]=x.id;j["t"]=x.epoch;j["g"]=x.weightG;j["s"]=x.durationS;j["cat"]=x.cat;j["manual"]=(x.flags&Litter::VISIT_MANUAL)!=0;}
   JsonArray d=doc.createNestedArray("deleted");
   for(int i=0;i<deletedSent;i++){auto j=d.createNestedObject();j["id"]=deleted.refs[i].id;j["t"]=deleted.refs[i].epoch;}
+  if(doc.overflowed())return String();
   String out;serializeJson(doc,out);return out;
 }
 void syncWorker(void*){
@@ -433,6 +495,7 @@ void syncWorker(void*){
 }
 String syncErrorText(int code,bool en){
   switch(code){
+    case -100:return en?"local archive read failed":"lettura archivio locale fallita";
     case 0:return "";
     // HTTPClient uses -1 for every failed TCP connect, including a timeout.
     case HTTPC_ERROR_CONNECTION_REFUSED:return en?"cannot connect to the server":"impossibile connettersi al server";
@@ -457,7 +520,14 @@ void serviceSync(uint32_t now){
       // Visits unchanged since the snapshot was built are now on the server.
       Litter::finishSending(history,true);
       if(Litter::hasUnsent(history))syncDirty=true;
-      saveVisitFlags();
+      if(archiveSent){
+        if(archiveSent>archiveCursor){archiveCursor=archiveSent;prefs.putUInt("arcCursor",archiveCursor);}
+      }else saveVisitFlags();
+      if(archive.ready && archivePending())syncDirty=true;
+      if(bagSent && bags.acknowledge(bagSent)){
+        prefs.putBytes("bags",&bags,sizeof(bags));
+        if(bags.count || bin.since!=bagSent)syncDirty=true;
+      }
       // Deletions reported in this snapshot are now on the server; newer ones stay queued.
       if(deletedSent){memmove(deleted.refs,deleted.refs+deletedSent,(deleted.count-deletedSent)*sizeof(DeletedRef));deleted.count-=deletedSent;saveDeleted();}
     }else{
@@ -474,11 +544,19 @@ void serviceSync(uint32_t now){
   uint32_t wait=syncFails?min(300000u,15000u<<min(syncFails,uint32_t(5))):(syncDirty?3000u:900000u);
   if(syncLastTry && uint32_t(now-syncLastTry)<wait)return;
   syncLastTry=now;if(!syncLastTry)syncLastTry=1;syncDirty=false;syncTryAt=epochNow();syncRequestId++;
-  auto window=Litter::syncWindow(history);Litter::markSending(history,window);
+  auto window=Litter::syncWindow(history);
+  bool replay=archive.ready && archivePending() && !deleted.count && !Litter::hasUnsent(history);
+  if(replay)window={0,0};
+  Litter::markSending(history,window);
   // Deletions travel only with the newest window. Otherwise their ids could
   // widen the server's inferred deletion window across visits in later batches.
   deletedSent=window.first+window.count==history.count?deleted.count:0;
+  bagSent=bags.count?bags.times[0]:0;
   syncBody=snapshotJson(window);syncTaskGen=syncGen;
+  if(syncBody.isEmpty()){
+    Litter::finishSending(history,false);syncDirty=true;syncFails++;syncErrCode=-100;
+    syncResultId=syncRequestId;syncResultCode=syncErrCode;return;
+  }
   syncTarget=syncUrl+"/api/ingest";syncAuth="Bearer "+syncKey;
   syncBusy=true;xTaskNotifyGive(syncTask);
 }
@@ -525,16 +603,38 @@ void syncApi(){
   if(key.isEmpty() && url==syncUrl)key=syncKey;
   if(on && key.isEmpty() && !url.isEmpty() && url!=syncUrl){reply(400,"Nuovo indirizzo: inserisci di nuovo la chiave","New address: enter the key again");return;}
   if(on && (url.isEmpty() || key.isEmpty())){reply(400,"Per attivarlo servono indirizzo e chiave","Address and key are needed to enable it");return;}
+  if(url!=syncUrl && archive.ready && !url.isEmpty()){
+    archiveCursor=archive.end()-archive.count;prefs.putUInt("arcCursor",archiveCursor);
+  }
   syncOn=on;syncUrl=url;syncKey=key;prefs.putBool("syncOn",on);prefs.putString("syncUrl",url);prefs.putString("syncKey",key);
   syncDirty=true;syncFails=0;syncLastTry=0;syncErrCode=0;syncOkAt=0;prefs.putUInt("syncOkAt",0);syncGen++;
   for(int i=0;i<history.count;i++)Litter::touch(history.v[i]); // another server has none of them
   logLine(String("Server storico ")+(on?"attivo: "+url:"disattivato"));
   reply(200,"Impostazioni del server salvate","Server settings saved");
 }
+void archiveApi(){
+  if(!allowedHost()){reply(403,"Host non ammesso","Host not allowed");return;}
+  if(!archive.ready){reply(503,"Archivio non disponibile","Archive unavailable");return;}
+  uint32_t offset=0;
+  if(!parseUnsigned(server.arg("offset"),offset)){reply(400,"Indice non valido","Invalid offset");return;}
+  DynamicJsonDocument doc(10000);
+  doc["total"]=archive.count;
+  auto rows=doc.createNestedArray("visits");
+  for(unsigned i=0;i<50 && offset<archive.count;i++,offset++){
+    Archive::Row r;char name[24];
+    if(!archive.get(offset,r,name)){reply(500,"Errore archivio","Archive read error");return;}
+    auto j=rows.createNestedObject();j["name"]=String(name);j["t"]=r.epoch;j["g"]=r.grams;j["s"]=r.seconds;
+  }
+  if(doc.overflowed()){reply(503,"Memoria insufficiente","Not enough memory");return;}
+  String body;serializeJson(doc,body);server.sendHeader("Cache-Control","no-store");server.send(200,"application/json",body);
+}
 void homeApi(){
   if(!allowedHost()){reply(403,"Host non ammesso","Host not allowed");return;}
   DynamicJsonDocument doc(26000); // metadata and weights; visits are streamed below
   doc["firmware"]=Config::FIRMWARE_VERSION;doc["token"]=token;doc["now"]=epochNow();
+  doc["archive_capacity"]=archive.ready?Archive::PAGES*Archive::ROWS:0;
+  doc["archive_pending"]=archivePending();
+  doc["archive_count"]=archive.ready?archive.count:0;doc["bag_pending"]=bags.count;
   doc["history_capacity"]=Litter::MAX_VISITS;doc["history_stored"]=historyStored;
   doc["history_bytes"]=prefs.getBytesLength("visits");doc["history_free_entries"]=prefs.freeEntries();
   JsonObject m=doc.createNestedObject("mcu");
@@ -657,6 +757,7 @@ void setupWeb(){
   server.on("/icon-512.png",HTTP_GET,[]{icon(ICON_512,sizeof(ICON_512));});
   server.on("/manifest.webmanifest",HTTP_GET,[]{server.sendHeader("Cache-Control","max-age=86400");server.send_P(200,"application/manifest+json",MANIFEST);});
   server.on("/api/state",HTTP_GET,stateApi);
+  server.on("/api/archive",HTTP_GET,archiveApi);
   server.on("/api/home",HTTP_GET,homeApi);
   server.on("/api/config",HTTP_POST,configApi);
   server.on("/api/visit",HTTP_POST,visitApi);
@@ -669,7 +770,7 @@ void setupWeb(){
     uint32_t requestId=syncBusy?syncRequestId:syncRequestId+1;
     server.send(202,"application/json",String("{\"request_id\":")+requestId+",\"message\":\""+(english()?"Sending":"Invio in corso")+"\"}");});
   server.on("/api/litter",HTTP_POST,[]{if(!protect())return;litterAt=epochNow();prefs.putUInt("litterAt",litterAt);syncDirty=true;reply(200,"Aggiunta di lettiera registrata","Litter top-up recorded");});
-  server.on("/api/bin/reset",HTTP_POST,[]{if(!protect())return;bin.visits=0;bin.since=epochNow();saveVisits();reply(200,"Cassetto svuotato: conteggio azzerato","Bin emptied: count reset");});
+  server.on("/api/bin/reset",HTTP_POST,[]{if(!protect())return;recordBag(epochNow());reply(200,"Cassetto svuotato: conteggio azzerato","Bin emptied: count reset");});
   server.on("/api/arm",HTTP_POST,[]{if(!protect())return;
     if(server.arg("enabled")!="0" && server.arg("enabled")!="1"){reply(400,"Parametro non valido","Invalid parameter");return;}
     armed=server.arg("enabled")=="1";armSince=millis();reply(200,armed?"Invii abilitati per 10 minuti; verifica i DP sulla tua revisione":"Invii disabilitati",
@@ -731,6 +832,7 @@ void loop(){
   uint32_t now=millis();
   // Bound each drain so a noisy UART cannot starve Wi-Fi/watchdog service.
   for(size_t n=0;n<4096 && mcu.available();n++)parser.push(uint8_t(mcu.read()),millis());
+  if(bin.reserved==BAG_WAIT_CLOCK && clockSynced())recordBag(epochNow(),true);
   parser.tick(millis());now=millis();
   if(heard && !online()){heard=false;invalidate();initState=Init::Heartbeat;logLine("Heartbeat scaduto: invii disabilitati");}
   if(uint32_t(now-lastHbTx)>=(online()?5000u:1000u)){sendFrame(0);lastHbTx=now;}

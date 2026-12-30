@@ -189,7 +189,11 @@ details{margin-top:14px}summary{cursor:pointer;font-weight:700;color:var(--muted
 <section class="card trend" id="hist" hidden><div class="section-title"><h2 data-t="histTitle"></h2>
   <div class="seg" role="group" data-t-aria="period"><button data-hist="90" aria-pressed="true" data-t="m3"></button><button data-hist="365" aria-pressed="false" data-t="y1"></button><button data-hist="0" aria-pressed="false" data-t="all"></button></div></div>
   <div id="histBody"></div></section>
-<section class="card" id="visitsCard" hidden><div class="section-title"><h2 data-t="recent"></h2><span class="muted small" id="visitsHint"></span></div><div id="visits"></div></section>
+<section class="card" id="visitsCard" hidden><div class="section-title"><h2 data-t="recent"></h2><span class="muted small" id="visitsHint"></span></div><div id="visits"></div>
+<details id="archive" hidden><summary id="archiveTitle"></summary>
+<p class="muted small" id="archiveInfo"></p><div id="archiveRows"></div>
+<div class="actions"><button id="newer" class="btn ghost"></button><span id="archivePage"></span><button id="older" class="btn ghost"></button></div>
+</details></section>
 <section class="tiles" id="cleanWrap" hidden>
   <button class="tile card" id="clean"><span class="ico"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l1.800 5.200L19 9l-5.200 1.800L12 16l-1.800-5.200L5 9l5.200-1.800zM19 15l.9 2.600 2.600.9-2.600.9L19 22l-.9-2.600-2.600-.9 2.600-.9zM5 15l.7 2 2 .7-2 .7L5 20.500l-.7-2.100-2-.7 2-.7z"/></svg></span><b data-t="cleanNow"></b><small data-t="cleanSub"></small></button>
   <button class="tile card" id="bag"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7c-1-1.500-1-3 0-4h6c1 1 1 2.500 0 4M7 7h10l2 11a2.500 2.500 0 0 1-2.500 3h-9A2.500 2.500 0 0 1 5 18z"/></svg></span><b data-t="bag"></b><small id="bagSub"></small></button>
@@ -243,6 +247,7 @@ it:{title:'Lettiera',settings:'Impostazioni',binTitle:'CASSETTO',trend:'Andament
   visitsToday:n=>n===1?'visita oggi':'visite oggi',last:a=>'Ultima '+a,at:c=>' alle '+c,lastNoTime:'Ultima: orario non disponibile',noVisits:'Nessuna visita ancora',
   nVisits:n=>plural(n,'visita','visite'),unknown:n=>n===1?'1 visita non riconosciuta':n+' visite non riconosciute',unknownSub:'Toccala nell’elenco per dirmi chi era.',
   of:n=>'su '+n,binCount:n=>n===1?'visita':'visite',bagChanged:a=>'sacchetto cambiato '+a,left:n=>'ancora '+plural(n,'visita','visite'),
+  archive:'Archivio locale',archiveOff:'Archivio flash non disponibile',archiveInfo:(n,b)=>'Visite precedenti in sola lettura. Da sincronizzare: '+n+' visite archiviate, '+b+' cambi sacchetto.',newer:'Più recenti',older:'Più vecchie',
   tapFix:'tocca per correggere',visitsEmpty:'Qui compariranno le visite dei tuoi gatti.',notRecognised:'Non riconosciuto',noData:'nessun dato',showLess:'Mostra meno',showAll:n=>'Mostra tutte ('+n+')',
   justNow:'proprio adesso',bagWhen:a=>'ultimo '+a,litterWhen:a=>'ultima '+a,bagNever:'mai registrato',litterNever:'mai registrata',devPage:'Pagina sviluppatore',
   now:'adesso',minAgo:n=>n+' min fa',hAgo:n=>n+' h fa',yesterday:'ieri',daysAgo:n=>n+' giorni fa',Today:'Oggi',Yesterday:'Ieri',noTime:'Orario non disponibile',
@@ -266,7 +271,7 @@ it:{title:'Lettiera',settings:'Impostazioni',binTitle:'CASSETTO',trend:'Andament
   sentN:'inviate',unsentN:'da inviare',delN:'eliminazioni da comunicare',otherPending:'Altre modifiche (gatti, cassetto, lettiera) in attesa di invio.',localMemory:'Visite in memoria locale',storageError:'Non riesco a salvare le visite nella memoria locale. Mantieni la lettiera accesa e verifica lo storico.',
   lastTry:'Ultimo tentativo',lastOk:'Ultimo invio riuscito',nextTry:'Prossimo tentativo',inSec:n=>n<=0?'a breve':n<60?'tra '+n+' s':'tra '+Math.round(n/60)+' min',sendingNow:'in corso',never:'mai',server:'Server',
   unsentList:'Visite non ancora inviate',sentList:n=>'Visite già inviate ('+n+')',allSent:'Tutte le visite sono sul server.',notSent:'non inviata',noTime:'senza orario',
-  forced:'Invio richiesto…',forcedOk:'Dati inviati al server',forcedErr:e=>'Invio non riuscito: '+e,forcedUnknown:'Esito non verificato: aggiorna lo stato prima di riprovare.',serverUrl:'Indirizzo del server storico',
+  forcedPending:'Invio in corso. Puoi chiudere questa finestra.',forced:'Invio richiesto…',forcedOk:'Dati inviati al server',forcedErr:e=>'Invio non riuscito: '+e,forcedUnknown:'Esito non verificato: aggiorna lo stato prima di riprovare.',serverUrl:'Indirizzo del server storico',
   waitSeq:'Attendi: sto già inviando comandi alla lettiera',unknownOutcome:'Collegamento perso: esito sconosciuto. Controlla la lettiera prima di riprovare.',srvWait:'Server storico non raggiungibile: per ora vedi solo i dati della lettiera.',unknownCats:'Non riconosciuti',
   letters:['D','L','M','M','G','V','S'],locale:'it-IT',other:'EN',otherName:'Switch to English'},
 en:{title:'Litter box',settings:'Settings',binTitle:'BIN',trend:'Weight trend',period:'Period',d30:'30 d',d90:'90 d',showValues:'Show values',recent:'Recent visits',
@@ -282,6 +287,7 @@ en:{title:'Litter box',settings:'Settings',binTitle:'BIN',trend:'Weight trend',p
   visitsToday:n=>n===1?'visit today':'visits today',last:a=>'Last '+a,at:c=>' at '+c,lastNoTime:'Last: time not available',noVisits:'No visits yet',
   nVisits:n=>plural(n,'visit','visits'),unknown:n=>n===1?'1 visit not recognised':n+' visits not recognised',unknownSub:'Tap it in the list to tell me who it was.',
   of:n=>'of '+n,binCount:n=>n===1?'visit':'visits',bagChanged:a=>'bag changed '+a,left:n=>plural(n,'visit','visits')+' to go',
+  archive:'Local archive',archiveOff:'Flash archive unavailable',archiveInfo:(n,b)=>'Read-only older visits. Pending: '+n+' archived visits, '+b+' bag changes.',newer:'Newer',older:'Older',
   tapFix:'tap to correct',visitsEmpty:'Your cats’ visits will show up here.',notRecognised:'Not recognised',noData:'no data',showLess:'Show less',showAll:n=>'Show all ('+n+')',
   justNow:'just now',bagWhen:a=>'last '+a,litterWhen:a=>'last '+a,bagNever:'never recorded',litterNever:'never recorded',devPage:'Developer page',
   now:'just now',minAgo:n=>n+' min ago',hAgo:n=>n+' h ago',yesterday:'yesterday',daysAgo:n=>n+' days ago',Today:'Today',Yesterday:'Yesterday',noTime:'Time not available',
@@ -305,7 +311,7 @@ en:{title:'Litter box',settings:'Settings',binTitle:'BIN',trend:'Weight trend',p
   sentN:'sent',unsentN:'to send',delN:'deletions to report',otherPending:'Other changes (cats, bin, litter) waiting to be sent.',localMemory:'Visits in local memory',storageError:'Visits cannot be saved to local memory. Keep the litter box powered on and check its history.',
   lastTry:'Last attempt',lastOk:'Last successful upload',nextTry:'Next attempt',inSec:n=>n<=0?'shortly':n<60?'in '+n+' s':'in '+Math.round(n/60)+' min',sendingNow:'in progress',never:'never',server:'Server',
   unsentList:'Visits not sent yet',sentList:n=>'Visits already sent ('+n+')',allSent:'All visits are on the server.',notSent:'not sent',noTime:'no time',
-  forced:'Sending requested…',forcedOk:'Data sent to the server',forcedErr:e=>'Sending failed: '+e,forcedUnknown:'Result not verified: refresh the status before trying again.',serverUrl:'History server address',
+  forcedPending:'Still uploading. You can close this window.',forced:'Sending requested…',forcedOk:'Data sent to the server',forcedErr:e=>'Sending failed: '+e,forcedUnknown:'Result not verified: refresh the status before trying again.',serverUrl:'History server address',
   waitSeq:'Please wait: commands are already being sent to the litter box',unknownOutcome:'Connection lost: result unknown. Check the litter box before trying again.',srvWait:'History server unreachable: showing only the litter box’s own data for now.',unknownCats:'Not recognised',
   letters:['S','M','T','W','T','F','S'],locale:'en-GB',other:'IT',otherName:'Passa all’italiano'}};
 let LANG=(()=>{try{const l=localStorage.getItem('lang');if(TEXT[l])return l}catch(e){}return /^it\b/i.test(navigator.language||'')?'it':'en'})();
@@ -392,6 +398,10 @@ function render(){
   $('ringPct').textContent=Math.round(pct*100)+'%';$('binN').textContent=S.bin.visits+' '+t('binCount',S.bin.visits);$('binOf').textContent=t('of',limit);
   $('binSub').textContent=[S.bin.since?t('bagChanged',ago(S.bin.since)):null,pct<1?t('left',limit-S.bin.visits):null].filter(Boolean).join(' · ');
   // visits
+  $('archive').hidden=S.archive_capacity==null;
+  $('archiveTitle').textContent=S.archive_capacity?t('archive')+' · '+S.archive_count+' / '+S.archive_capacity:t('archiveOff');
+  $('archiveInfo').textContent=t('archiveInfo',S.archive_pending,S.bag_pending);
+  $('newer').textContent=t('newer');$('older').textContent=t('older');
   $('visitsCard').hidden=false;const list=$('visits');list.replaceChildren();$('visitsHint').textContent=vis.length?t('tapFix'):'';
   if(!vis.length)list.append(h('p',{class:'empty'},t('visitsEmpty')));
   let day='';for(const v of vis.slice(0,showAll?vis.length:10)){const d=dayLabel(v.t);if(d!==day){day=d;list.append(h('p',{class:'day'},d))}
@@ -486,6 +496,8 @@ function drawSync(){
     h('div',{class:'srow'},h('span',{},t('lastOk')),h('b',{},when(y.ok_at))),
     h('div',{class:'srow'},h('span',{},t('nextTry')),h('b',{},y.busy?t('sendingNow'):y.pending||y.error?t('inSec',y.next_s):'—')),
     y.dirty&&!unsent.length&&!y.deleted?h('p',{class:'muted small',style:'margin-top:8px'},t('otherPending')):null].filter(Boolean));
+  if(y.error)$('syncRows').append(h('p',{class:'unsent'},y.url+' · '+y.error+' ('+y.code+')'));
+  if(S.archive_pending||S.bag_pending)$('syncRows').append(h('p',{class:'muted small'},t('archiveInfo',S.archive_pending,S.bag_pending)));
   const row=v=>{const c=v.cat>=0?cats[v.cat]:null;return h('div',{class:'visit'},avatar(c?c.color:null,'sm'),
     h('div',{class:'who'},h('b',{},c?c.name:t('notRecognised')),h('span',{},v.t?dayLabel(v.t)+t('at',clock(v.t)):t('noTime'))),v.g?h('time',{},kg(v.g)):null)};
   $('syncList').replaceChildren(...[h('h3',{class:'sub'},unsent.length?t('unsentList'):t('allSent')),h('div',{class:'vlist'},unsent.map(row)),
@@ -500,9 +512,9 @@ $('syncNow').onclick=async()=>{
     const r=await api('/api/sync/now');if(!r.ok){toast(r.message);return}
     // Only the result of this request can confirm it. Old errors, failed status
     // reads and second-resolution timestamps cannot establish the outcome.
-    let completed=false;
-    for(let i=0;i<40;i++){await sleep(1500);const s=await refresh();if(s&&s.sync.result_id>=r.request_id&&!s.sync.busy&&(s.sync.error||!s.sync.pending)){completed=true;toast(s.sync.error?t('forcedErr',s.sync.error):t('forcedOk'));break}}
-    if(!completed){toast(t('forcedUnknown'));return}
+    let completed=false,progress=false;
+    for(let i=0;i<40;i++){await sleep(1500);const s=await refresh();if(s&&s.sync.result_id>=r.request_id&&s.sync.pending&&!s.sync.error)progress=true;if(s&&s.sync.result_id>=r.request_id&&!s.sync.busy&&(s.sync.error||!s.sync.pending)){completed=true;toast(s.sync.error?t('forcedErr',s.sync.error):t('forcedOk'));break}}
+    if(!completed){toast(t(progress?'forcedPending':'forcedUnknown'));return}
     for(const k in histFail)delete histFail[k];drawHist.sig='';lastKey='';await refresh();
   }finally{syncNowBusy=false;if($('dlgSync').open)drawSync()}
 };
@@ -610,9 +622,28 @@ function drawTrend(){
 }
 document.querySelectorAll('[data-range]').forEach(b=>b.onclick=()=>{range=+b.dataset.range;document.querySelectorAll('[data-range]').forEach(o=>o.setAttribute('aria-pressed',String(o===b)));drawTrend()});
 let resizeTimer;addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>{if(S){drawTrend();drawHist()}},200)});
+let archiveOffset=0,archiveRequest=0;
+async function loadArchive(offset){
+  const request=++archiveRequest;
+  try{
+    const r=await fetch('/api/archive?offset='+offset,{cache:'no-store'});
+    if(!r.ok)throw 0;
+    const a=await r.json();if(request!==archiveRequest)return;
+    archiveOffset=offset;
+    $('archiveRows').replaceChildren(...a.visits.map(v=>h('div',{class:'visit'},
+      h('div',{class:'who'},h('b',{},v.name||t('notRecognised')),
+      h('span',{},v.t?new Date(v.t*1000).toLocaleString(LANG):t('noTime'))),
+      h('time',{},[v.g?kg(v.g):'',v.s?dur(v.s):''].filter(Boolean).join(' · ')))));
+    $('archivePage').textContent=a.total?(offset+1)+'–'+(offset+a.visits.length)+' / '+a.total:'0';
+    $('newer').disabled=!offset;$('older').disabled=offset+a.visits.length>=a.total;
+  }catch(e){if(request===archiveRequest)$('archiveRows').textContent=t('unreachableApi')}
+}
+$('archive').ontoggle=()=>{if($('archive').open)loadArchive(0)};
+$('newer').onclick=()=>loadArchive(Math.max(0,archiveOffset-50));
+$('older').onclick=()=>loadArchive(archiveOffset+50);
 async function refresh(){
   try{const r=await fetch('/api/home',{cache:'no-store',headers:{'X-Tonepie-Lang':LANG}});if(!r.ok)throw 0;const s=await r.json();token=s.token;S=s;
-    const key=JSON.stringify([s.mcu,s.config,s.bin,s.visits,{...s.sync,next_s:0},s.litter_at,Math.floor(Date.now()/60000)]);if(key!==lastKey){lastKey=key;render()}
+    const key=JSON.stringify([s.mcu,s.config,s.bin,s.visits,s.archive_count,s.archive_capacity,s.archive_pending,s.bag_pending,{...s.sync,next_s:0},s.litter_at,Math.floor(Date.now()/60000)]);if(key!==lastKey){lastKey=key;render()}
     else if($('dlgSync').open)drawSync();return s}
   catch(e){lastKey='';setStatus('',t('unreachable'));$('clean').disabled=true;return null}
 }

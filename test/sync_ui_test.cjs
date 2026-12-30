@@ -34,6 +34,7 @@ async function scenario(states, expected, requestId=8) {
     {sync:{try_at:123,result_id:8,error:''}}
   ],'forcedOk'),4); // three status reads, then the final page refresh
   await scenario([{sync:{result_id:8,error:'wrong API key'}}],'forcedErr:wrong API key');
+  await scenario([{sync:{result_id:8,error:'',pending:true}}],'forcedPending');
   await scenario([null],'forcedUnknown');
   await scenario([{sync:{result_id:7,error:'old connection failure'}}],'forcedUnknown');
   assert.equal(await scenario([

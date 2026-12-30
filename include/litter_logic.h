@@ -186,6 +186,25 @@ inline bool remove(History& h, uint16_t id) {
   return false;
 }
 
+// Ignore initial snapshots and repeated true reports from the MCU.
+inline bool bagPressed(bool known, bool previous, bool value) {
+  return known && !previous && value;
+}
+struct BagQueue {
+  uint32_t count, times[32];
+  void push(uint32_t when) {
+    if (!when || (count && times[count-1] == when)) return;
+    if (count == 32) acknowledge(times[0]);
+    times[count++] = when;
+  }
+  bool acknowledge(uint32_t sent) {
+    if (!count || times[0] != sent) return false;
+    --count;
+    memmove(times, times+1, count*sizeof(uint32_t));
+    return true;
+  }
+};
+
 struct Event {
   enum Kind : uint8_t { New, PatchWeight, PatchDuration, PatchCount } kind;
   uint16_t n, weightG, durationS; // New: n visits, only the last one carries weight/duration
